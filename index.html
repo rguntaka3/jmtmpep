@@ -152,11 +152,14 @@
                         <h2 class="text-base font-bold text-indigo-900">Continuing Legal Education (CLE) Short-Form Library</h2>
                         <p class="text-xs text-slate-500">Watch MPEP-aligned micro-lectures stored locally on disk and track earned CLE credits.</p>
                     </div>
-                    <div class="flex items-center gap-3">
+                    <div class="flex items-center gap-2.5 flex-wrap">
                         <div class="bg-indigo-50 border border-indigo-100 px-3.5 py-2 rounded-xl text-right">
                             <span class="block text-[10px] font-bold uppercase tracking-wider text-indigo-600">Earned CLE Credits</span>
                             <span id="cle-earned-credits" class="text-sm font-extrabold text-indigo-950">0.0 hrs</span>
                         </div>
+                        <button onclick="exportEarnedCleCredits()" id="btn-export-cle" class="min-h-[40px] bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3.5 py-2 rounded-xl transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500" aria-label="Export Earned CLE Credits">
+                            ⬇ Export CLE Transcript
+                        </button>
                         <button onclick="toggleCleAddForm()" aria-expanded="false" aria-controls="cle-add-form-container" id="btn-toggle-cle-form" class="min-h-[40px] bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-4 py-2 rounded-xl transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500">
                             + Upload CLE Video
                         </button>
@@ -620,6 +623,53 @@
         </div>
     </div>
 
+
+    <!-- CLE DIPLOMA CREDENTIAL MODAL -->
+    <div id="cle-diploma-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="cle-diploma-modal-title">
+        <div class="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-xl border border-slate-200">
+            <div class="border-b border-slate-100 pb-3">
+                <h3 id="cle-diploma-modal-title" class="text-lg font-bold text-indigo-900">CLE Diploma Credential Details</h3>
+                <p class="text-xs text-slate-500">Enter your full name and bar or USPTO registration number to generate your downloadable CLE diploma.</p>
+            </div>
+
+            <form id="cle-diploma-form" onsubmit="generateCleDiplomaFromModal(event)" class="space-y-3.5 text-xs">
+                <div>
+                    <label for="diploma-fullname-input" class="font-semibold text-slate-800 block mb-1">Full Name *</label>
+                    <input id="diploma-fullname-input" type="text" required oninput="updateCleDiplomaLivePreview()" placeholder="e.g., Jordan Taylor, Esq." class="w-full p-2.5 border border-slate-300 rounded-lg bg-slate-50 focus:bg-white text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                </div>
+
+                <div>
+                    <label for="diploma-bar-number-input" class="font-semibold text-slate-800 block mb-1">State Bar / USPTO Registration Number *</label>
+                    <input id="diploma-bar-number-input" type="text" required oninput="updateCleDiplomaLivePreview()" placeholder="e.g., NC Bar #54321 or USPTO Reg. No. 78,910" class="w-full p-2.5 border border-slate-300 rounded-lg bg-slate-50 focus:bg-white text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                </div>
+
+                <div>
+                    <label for="diploma-jurisdiction-input" class="font-semibold text-slate-800 block mb-1">Reporting Bar / Jurisdiction (Optional)</label>
+                    <input id="diploma-jurisdiction-input" type="text" oninput="updateCleDiplomaLivePreview()" placeholder="e.g., North Carolina State Bar / USPTO" class="w-full p-2.5 border border-slate-300 rounded-lg bg-slate-50 focus:bg-white text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                </div>
+
+                <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-900">Live Diploma Preview</span>
+                        <span id="diploma-preview-credits" class="text-[11px] font-bold text-emerald-700">0.00 hrs</span>
+                    </div>
+                    <div class="bg-white border-2 border-indigo-900/80 rounded-lg p-3 text-center space-y-1">
+                        <div class="text-[9px] uppercase tracking-widest text-slate-500 font-semibold">Certificate of Completion &bull; MPEP 9th Ed. (Rev. 01.2024)</div>
+                        <div id="diploma-preview-name" class="text-sm font-serif font-bold text-slate-900 border-b border-indigo-900/40 inline-block px-4 pb-0.5">Learner Name</div>
+                        <div id="diploma-preview-bar" class="text-[11px] text-slate-700 font-medium">Bar / USPTO Reg. No.: Pending</div>
+                        <div id="diploma-preview-jur" class="hidden text-[10px] text-slate-500"></div>
+                        <div id="diploma-preview-modules" class="text-[10px] text-indigo-800 font-semibold pt-1">0 Completed Modules</div>
+                    </div>
+                </div>
+
+                <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                    <button type="button" onclick="closeCleDiplomaModal()" class="min-h-[38px] bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer focus:outline-none focus:ring-2 focus:ring-slate-400">Cancel</button>
+                    <button type="submit" id="btn-confirm-diploma" class="min-h-[38px] bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2 rounded-xl text-xs font-semibold cursor-pointer shadow-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">Download CLE Diploma</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- RESULT SURVEY MODAL -->
     <div id="result-modal" class="hidden fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="result-modal-title">
         <div class="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-xl">
@@ -961,6 +1011,343 @@
             } catch (err) {
                 alert("Could not update CLE credit status.");
             }
+        }
+
+        let pendingDiplomaVideos = [];
+
+        function getSavedDiplomaCredentials() {
+            try {
+                return JSON.parse(localStorage.getItem("mpep_cle_diploma_creds")) || {};
+            } catch (e) {
+                return {};
+            }
+        }
+
+        function saveDiplomaCredentials(fullName, barNumber, jurisdiction) {
+            try {
+                localStorage.setItem("mpep_cle_diploma_creds", JSON.stringify({
+                    fullName: fullName,
+                    barNumber: barNumber,
+                    jurisdiction: jurisdiction
+                }));
+            } catch (e) {
+                console.error("Failed to save diploma credentials:", e);
+            }
+        }
+
+        async function exportEarnedCleCredits() {
+            const username = getActiveUsername();
+            try {
+                const res = await fetch(`${API_BASE}/cle-videos?chapter=ALL&username=${encodeURIComponent(username)}`);
+                if (!res.ok) throw new Error("Failed to retrieve CLE records for diploma.");
+                const data = await res.json();
+                const completedVideos = (data.videos || []).filter(v => v.completed);
+
+                if (completedVideos.length === 0) {
+                    alert("No completed CLE credits found for a diploma yet. Mark a CLE video as completed first.");
+                    return;
+                }
+
+                pendingDiplomaVideos = completedVideos;
+                openCleDiplomaModal();
+            } catch (err) {
+                alert("Diploma Error: " + err.message);
+            }
+        }
+
+        function openCleDiplomaModal() {
+            const saved = getSavedDiplomaCredentials();
+            const defaultName = saved.fullName || ((currentUser && currentUser.username) ? currentUser.username : "");
+            const defaultBar = saved.barNumber || "";
+            const defaultJur = saved.jurisdiction || "";
+
+            document.getElementById("diploma-fullname-input").value = defaultName;
+            document.getElementById("diploma-bar-number-input").value = defaultBar;
+            document.getElementById("diploma-jurisdiction-input").value = defaultJur;
+
+            updateCleDiplomaLivePreview();
+            const modal = document.getElementById("cle-diploma-modal");
+            modal.classList.remove("hidden");
+            document.getElementById("diploma-fullname-input").focus();
+        }
+
+        function updateCleDiplomaLivePreview() {
+            const fullNameVal = (document.getElementById("diploma-fullname-input").value || "").trim();
+            const barVal = (document.getElementById("diploma-bar-number-input").value || "").trim();
+            const jurVal = (document.getElementById("diploma-jurisdiction-input").value || "").trim();
+
+            const totalCredits = (pendingDiplomaVideos || []).reduce((sum, v) => sum + (parseFloat(v.credit_hours) || 0), 0);
+            const moduleCount = (pendingDiplomaVideos || []).length;
+
+            document.getElementById("diploma-preview-name").innerText = fullNameVal || "Learner Name";
+            document.getElementById("diploma-preview-bar").innerText = barVal
+                ? `Bar / USPTO Reg. No.: ${barVal}`
+                : "Bar / USPTO Reg. No.: Pending";
+
+            const jurEl = document.getElementById("diploma-preview-jur");
+            if (jurVal) {
+                jurEl.innerText = `Jurisdiction: ${jurVal}`;
+                jurEl.classList.remove("hidden");
+            } else {
+                jurEl.innerText = "";
+                jurEl.classList.add("hidden");
+            }
+
+            document.getElementById("diploma-preview-credits").innerText = `${totalCredits.toFixed(2)} hrs`;
+            document.getElementById("diploma-preview-modules").innerText = `${moduleCount} Completed ${moduleCount === 1 ? "Module" : "Modules"}`;
+        }
+
+        function closeCleDiplomaModal() {
+            document.getElementById("cle-diploma-modal").classList.add("hidden");
+        }
+
+        function buildCleDiplomaHtml(fullName, barNumber, jurisdiction, completedVideos) {
+            const totalCredits = completedVideos.reduce((sum, v) => sum + (parseFloat(v.credit_hours) || 0), 0);
+            const issueDate = new Date().toLocaleDateString("en-US", {
+                year: "numeric",
+                month: "long",
+                day: "numeric"
+            });
+
+            const rowsHtml = completedVideos.map(v => `
+                <tr>
+                    <td>${escapeHtml(v.title || "Untitled CLE Module")}</td>
+                    <td>${escapeHtml(v.chapter || "MPEP")}</td>
+                    <td>${escapeHtml(v.mpep_section || "General MPEP")}</td>
+                    <td>On-Demand Micro-Lecture</td>
+                    <td class="num">${(parseFloat(v.credit_hours) || 0).toFixed(2)}</td>
+                </tr>
+            `).join("");
+
+            const jurLine = jurisdiction
+                ? `<div class="meta-item"><span class="meta-label">Jurisdiction / Bar</span><span class="meta-value">${escapeHtml(jurisdiction)}</span></div>`
+                : "";
+
+            return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Certificate of Completion - CLE Diploma</title>
+<style>
+  @page { size: letter landscape; margin: 0.5in; }
+  body {
+    margin: 0;
+    padding: 24px;
+    font-family: Georgia, "Times New Roman", serif;
+    background: #f8fafc;
+    color: #0f172a;
+  }
+  .diploma {
+    max-width: 980px;
+    margin: 0 auto;
+    background: #ffffff;
+    border: 3px solid #1e3a8a;
+    outline: 1px solid #cbd5e1;
+    outline-offset: -10px;
+    padding: 36px 48px;
+    box-sizing: border-box;
+  }
+  .header {
+    text-align: center;
+    border-bottom: 1px solid #cbd5e1;
+    padding-bottom: 18px;
+    margin-bottom: 24px;
+  }
+  .org {
+    font-size: 12px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #334155;
+    font-weight: bold;
+  }
+  .title {
+    font-size: 32px;
+    margin: 8px 0 4px;
+    color: #1e3a8a;
+    font-weight: normal;
+  }
+  .subtitle {
+    font-size: 13px;
+    color: #475569;
+  }
+  .recipient-block {
+    text-align: center;
+    margin: 20px 0 24px;
+  }
+  .certifies {
+    font-size: 14px;
+    color: #475569;
+    font-style: italic;
+  }
+  .recipient-name {
+    font-size: 28px;
+    font-weight: bold;
+    color: #0f172a;
+    border-bottom: 1.5px solid #1e3a8a;
+    display: inline-block;
+    padding: 4px 28px 6px;
+    margin: 10px 0;
+  }
+  .credentials {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 13px;
+    color: #1e293b;
+    margin-top: 6px;
+  }
+  .summary-strip {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    padding: 12px 18px;
+    margin-bottom: 20px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 12px;
+  }
+  .meta-label {
+    display: block;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #64748b;
+    font-weight: 700;
+  }
+  .meta-value {
+    font-weight: 700;
+    color: #0f172a;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 12px;
+    margin-bottom: 24px;
+  }
+  th, td {
+    border: 1px solid #cbd5e1;
+    padding: 8px 10px;
+    text-align: left;
+  }
+  th {
+    background: #eff6ff;
+    color: #1e3a8a;
+    font-weight: 700;
+  }
+  td.num, th.num {
+    text-align: right;
+  }
+  tfoot td {
+    font-weight: 700;
+    background: #f1f5f9;
+  }
+  .footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    margin-top: 28px;
+    padding-top: 14px;
+    border-top: 1px solid #e2e8f0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 11px;
+    color: #475569;
+  }
+  .sig-line {
+    width: 240px;
+    border-top: 1px solid #334155;
+    padding-top: 4px;
+    text-align: center;
+    color: #0f172a;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+  <div class="diploma">
+    <div class="header">
+      <div class="org">USPTO MPEP Study Platform &bull; Continuing Legal Education</div>
+      <h1 class="title">Certificate of Completion</h1>
+      <div class="subtitle">Manual of Patent Examining Procedure (9th Edition, Rev. 01.2024)</div>
+    </div>
+
+    <div class="recipient-block">
+      <div class="certifies">This certifies that</div>
+      <div class="recipient-name">${escapeHtml(fullName)}</div>
+      <div class="credentials"><strong>Bar / USPTO Registration No.:</strong> ${escapeHtml(barNumber)}</div>
+    </div>
+
+    <div class="summary-strip">
+      <div class="meta-item"><span class="meta-label">Date Issued</span><span class="meta-value">${escapeHtml(issueDate)}</span></div>
+      <div class="meta-item"><span class="meta-label">Completed Modules</span><span class="meta-value">${completedVideos.length}</span></div>
+      <div class="meta-item"><span class="meta-label">Total CLE Credits</span><span class="meta-value">${totalCredits.toFixed(2)} hrs</span></div>
+      ${jurLine}
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Completed Course Title</th>
+          <th>MPEP Chapter</th>
+          <th>MPEP Section / Citation</th>
+          <th>Delivery Format</th>
+          <th class="num">CLE Hours</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rowsHtml}
+      </tbody>
+      <tfoot>
+        <tr>
+          <td colspan="4">Total Earned Continuing Legal Education Credits</td>
+          <td class="num">${totalCredits.toFixed(2)} hrs</td>
+        </tr>
+      </tfoot>
+    </table>
+
+    <div class="footer">
+      <div>Retain this certificate for your Continuing Legal Education compliance records.</div>
+      <div class="sig-line">CLE Program Administrator &bull; ${escapeHtml(issueDate)}</div>
+    </div>
+  </div>
+</body>
+</html>`;
+        }
+
+        function generateCleDiplomaFromModal(event) {
+            event.preventDefault();
+            const fullName = document.getElementById("diploma-fullname-input").value.trim();
+            const barNumber = document.getElementById("diploma-bar-number-input").value.trim();
+            const jurisdiction = document.getElementById("diploma-jurisdiction-input").value.trim();
+
+            if (!fullName || !barNumber) {
+                alert("Please enter both your Full Name and Bar / USPTO Registration Number.");
+                return;
+            }
+
+            if (!pendingDiplomaVideos || pendingDiplomaVideos.length === 0) {
+                alert("No completed CLE credits found for a diploma.");
+                closeCleDiplomaModal();
+                return;
+            }
+
+            saveDiplomaCredentials(fullName, barNumber, jurisdiction);
+
+            const diplomaHtml = buildCleDiplomaHtml(fullName, barNumber, jurisdiction, pendingDiplomaVideos);
+            const exportDate = new Date().toISOString().split("T")[0];
+            const safeSlug = fullName.replace(/[^a-zA-Z0-9_-]/g, "_") || "Learner";
+
+            const blob = new Blob([diplomaHtml], { type: "text/html;charset=utf-8;" });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = `CLE_Diploma_${safeSlug}_${exportDate}.html`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+
+            closeCleDiplomaModal();
         }
 
         async function submitNewCleVideo(event) {
