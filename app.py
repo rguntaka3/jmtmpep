@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, Response
 import asyncio
 import time
-from sqlalchemy import create_engine, Column, Integer, String, Text, Boolean, Float, DateTime, func
+from sqlalchemy import create_engine, Column, Integer, String, Text, Boolean, Float, DateTime, func, text
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 from sqlalchemy.pool import NullPool
 from pathlib import Path
@@ -1087,30 +1087,66 @@ async def get_spiral_question(username: Optional[str] = "guest", chapters: str =
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Spiral synthesis failed: {str(e)}")
 
+def _normalize_chapter_filter(chapters: Optional[str]) -> set:
+    if not chapters:
+        return set()
+    normalized = set()
+    for raw in chapters.split(","):
+        cleaned = raw.strip().lower().replace("chapter", "").strip()
+        if not cleaned:
+            continue
+        if cleaned.isdigit():
+            num = str(int(cleaned))
+            normalized.add(num)
+            normalized.add(f"chapter {num}")
+        else:
+            normalized.add(cleaned)
+    return normalized
+
+def _matches_chapter_filter(item_chapter: Optional[str], allowed_chapters: set) -> bool:
+    if not allowed_chapters:
+        return True
+    ch_str = (item_chapter or "").strip().lower()
+    if ch_str in allowed_chapters:
+        return True
+    digits = re.sub(r"[^0-9]", "", ch_str)
+    if digits and str(int(digits)) in allowed_chapters:
+        return True
+    return False
+
 @app.get("/spaced-repetition-questions", response_model=List[QuestionResponse])
-async def get_spaced_repetition_questions(username: Optional[str] = None, days: int = 3, db: Session = Depends(get_db)):
+async def get_spaced_repetition_questions(
+    username: Optional[str] = None,
+    days: int = 3,
+    chapters: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
     query = db.query(QuestionHistoryDB)
     if username:
         query = query.filter(QuestionHistoryDB.username == username.strip().lower())
-    
+
+    allowed_chapters = _normalize_chapter_filter(chapters)
     cutoff_time = datetime.now() - timedelta(days=days)
     all_items = query.order_by(QuestionHistoryDB.is_correct.asc(), QuestionHistoryDB.id.desc()).all()
-    
+
     filtered_items = []
     for item in all_items:
+        if not _matches_chapter_filter(item.chapter, allowed_chapters):
+            continue
+
         item_dt = None
         if hasattr(item, 'created_at') and item.created_at:
             try:
                 item_dt = datetime.fromisoformat(item.created_at)
             except Exception:
                 pass
-        
+
         if item_dt is None or item_dt <= cutoff_time:
             filtered_items.append(item)
-            
+
         if len(filtered_items) >= 10:
             break
-            
+
     return [
         QuestionResponse(
             chapter=item.chapter,

@@ -1557,7 +1557,9 @@
                 if (selectedChapters.length === 0) { alert("Please select at least one MPEP chapter."); return; }
             } else {
                 const daysVal = document.getElementById("spaced-days-input") ? document.getElementById("spaced-days-input").value : 3;
-                const res = await fetch(`${API_BASE}/spaced-repetition-questions?username=${encodeURIComponent(getActiveUsername())}&days=${daysVal}`);
+                const checkedSpaced = Array.from(document.querySelectorAll('input[name="chapter"]:checked')).map(cb => cb.value);
+                const chaptersParam = checkedSpaced.length > 0 ? `&chapters=${encodeURIComponent(checkedSpaced.join(","))}` : "";
+                const res = await fetch(`${API_BASE}/spaced-repetition-questions?username=${encodeURIComponent(getActiveUsername())}&days=${daysVal}${chaptersParam}`);
                 if (res.ok) {
                     spacedQueue = await res.json();
                     if (spacedQueue.length === 0) { alert(`No review items found older than ${daysVal} days.`); return; }
