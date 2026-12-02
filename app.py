@@ -13,9 +13,11 @@ from fastapi import FastAPI, HTTPException, Depends, File, Form, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, Response
+import asyncio
+import time
 from sqlalchemy import create_engine, Column, Integer, String, Text, Boolean, Float, DateTime, func
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker, Session
+from sqlalchemy.orm import declarative_base, sessionmaker, Session
+from sqlalchemy.pool import NullPool
 from pathlib import Path
 from pypdf import PdfReader
 import numpy as np
@@ -45,6 +47,29 @@ class JavaScriptSafeStaticFiles(StaticFiles):
         return response
 
 chapter_memory = {}
+
+_READ_CACHE = {}
+
+def _cache_get(key: str):
+    entry = _READ_CACHE.get(key)
+    if not entry:
+        return None
+    expires_at, value = entry
+    if time.monotonic() > expires_at:
+        _READ_CACHE.pop(key, None)
+        return None
+    return value
+
+def _cache_set(key: str, value, ttl_seconds: float = 15.0):
+    _READ_CACHE[key] = (time.monotonic() + ttl_seconds, value)
+    if len(_READ_CACHE) > 256:
+        for k in list(_READ_CACHE.keys())[:64]:
+            _READ_CACHE.pop(k, None)
+
+def _cache_invalidate_prefix(prefix: str):
+    for k in [key for key in _READ_CACHE if key.startswith(prefix)]:
+        _READ_CACHE.pop(k, None)
+
 
 def get_hash_vector(text: str, num_features: int = 2048) -> np.ndarray:
     vector = np.zeros(num_features)
@@ -221,8 +246,33 @@ CLE_VIDEO_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/media/cle", StaticFiles(directory=str(CLE_VIDEO_DIR)), name="cle_media")
 
 # Database Setup
-DATABASE_URL = "sqlite:///./mpep_quiz.db"
-engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///./mpep_quiz.db")
+is_sqlite = DATABASE_URL.startswith("sqlite")
+engine_kwargs = {
+    "pool_pre_ping": True,
+}
+if is_sqlite:
+    engine_kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
+    engine_kwargs["poolclass"] = NullPool
+else:
+    engine_kwargs["pool_size"] = 5
+    engine_kwargs["max_overflow"] = 5
+    engine_kwargs["pool_timeout"] = 30
+    engine_kwargs["pool_recycle"] = 1800
+
+engine = create_engine(DATABASE_URL, **engine_kwargs)
+
+if is_sqlite:
+    from sqlalchemy import event
+
+    @event.listens_for(engine, "connect")
+    def _set_sqlite_pragma(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL;")
+        cursor.execute("PRAGMA synchronous=NORMAL;")
+        cursor.execute("PRAGMA busy_timeout=30000;")
+        cursor.close()
+
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
@@ -230,8 +280,19 @@ def get_db():
     db = SessionLocal()
     try:
         yield db
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
+
+@app.get("/healthz")
+async def healthz(db: Session = Depends(get_db)):
+    try:
+        db.execute(text("SELECT 1"))
+        return {"status": "ok", "chapters_loaded": len(chapter_memory)}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Database health check failed: {exc}")
 
 class CommentDB(Base):
     __tablename__ = "question_comments"
@@ -526,26 +587,34 @@ async def submit_reaction_survey(survey: ReactionSurveyCreate, db: Session = Dep
     )
     db.add(db_survey)
     db.commit()
+    _cache_invalidate_prefix("survey_summary")
     return {"status": "success", "message": "Reaction survey saved successfully."}
 
 @app.get("/surveys/summary")
 async def get_survey_summary(db: Session = Depends(get_db)):
+    _ck = "survey_summary"
+    _cached = _cache_get(_ck)
+    if _cached is not None:
+        return _cached
+
     surveys = db.query(ReactionSurveyDB).all()
     if not surveys:
-        return {
+        _res = {
             "avg_learning": 0.0,
             "avg_quality": 0.0,
             "avg_usability": 0.0,
             "avg_confidence": 0.0,
             "recent_comments": []
         }
-    
+        _cache_set(_ck, _res, ttl_seconds=15.0)
+        return _res
+
     total = len(surveys)
     avg_learning = round(sum(s.learning_effectiveness or 5 for s in surveys) / total, 1)
     avg_quality = round(sum(s.question_quality or 5 for s in surveys) / total, 1)
     avg_usability = round(sum(s.platform_usability or 5 for s in surveys) / total, 1)
     avg_confidence = round(sum(s.exam_confidence or 5 for s in surveys) / total, 1)
-    
+
     recent_comments = [
         {
             "username": s.username,
@@ -554,14 +623,16 @@ async def get_survey_summary(db: Session = Depends(get_db)):
         }
         for s in surveys if s.comments and s.comments.strip()
     ]
-    
-    return {
+
+    _res = {
         "avg_learning": avg_learning,
         "avg_quality": avg_quality,
         "avg_usability": avg_usability,
         "avg_confidence": avg_confidence,
         "recent_comments": recent_comments[::-1][:10]
     }
+    _cache_set(_ck, _res, ttl_seconds=15.0)
+    return _res
 
 @app.post("/surveys/result")
 async def submit_result_survey(survey: ResultSurveyCreate, db: Session = Depends(get_db)):
@@ -579,6 +650,11 @@ async def submit_result_survey(survey: ResultSurveyCreate, db: Session = Depends
 
 @app.get("/analytics/behavior")
 async def get_behavior_analytics(username: Optional[str] = None, db: Session = Depends(get_db)):
+    _ck = f"behavior:{(username or '').strip().lower()}"
+    _cached = _cache_get(_ck)
+    if _cached is not None:
+        return _cached
+
     query = db.query(QuestionHistoryDB)
     if username:
         query = query.filter(QuestionHistoryDB.username == username.strip().lower())
@@ -600,14 +676,21 @@ async def get_behavior_analytics(username: Optional[str] = None, db: Session = D
     weighted_accuracy = (total_weighted_score / total_weight * 100) if total_weight > 0 else 0
     avg_response_time = (total_time / total_attempts) if total_attempts > 0 else 0
 
-    return {
+    _res = {
         "total_attempts": total_attempts,
         "weighted_accuracy": round(weighted_accuracy, 2),
         "average_response_time_seconds": round(avg_response_time, 1)
     }
+    _cache_set(_ck, _res, ttl_seconds=15.0)
+    return _res
 
 @app.get("/analytics/trends")
 async def get_behavior_trends(username: Optional[str] = None, db: Session = Depends(get_db)):
+    _ck = f"trends:{(username or '').strip().lower()}"
+    _cached = _cache_get(_ck)
+    if _cached is not None:
+        return _cached
+
     query = db.query(QuestionHistoryDB)
     if username:
         query = query.filter(QuestionHistoryDB.username == username.strip().lower())
@@ -615,7 +698,7 @@ async def get_behavior_trends(username: Optional[str] = None, db: Session = Depe
 
     weights = {"easy": 1.0, "medium": 2.0, "hard": 3.0}
     trend_data = []
-    
+
     cumulative_weighted_score = 0.0
     cumulative_weight = 0.0
 
@@ -624,9 +707,9 @@ async def get_behavior_trends(username: Optional[str] = None, db: Session = Depe
         cumulative_weight += w
         if r.is_correct:
             cumulative_weighted_score += w
-        
+
         running_accuracy = round((cumulative_weighted_score / cumulative_weight * 100), 1) if cumulative_weight > 0 else 0
-        
+
         trend_data.append({
             "attempt_number": i + 1,
             "timestamp": r.timestamp,
@@ -637,17 +720,22 @@ async def get_behavior_trends(username: Optional[str] = None, db: Session = Depe
             "response_time": r.time_spent or 0
         })
 
+    _cache_set(_ck, trend_data, ttl_seconds=15.0)
     return trend_data
 
-# --- TEACHER VIEW ENDPOINTS ---
 @app.get("/analytics/teacher/summary")
 async def get_teacher_summary(db: Session = Depends(get_db)):
+    _ck = "teacher_summary"
+    _cached = _cache_get(_ck)
+    if _cached is not None:
+        return _cached
+
     records = db.query(QuestionHistoryDB).all()
     weights = {"easy": 1.0, "medium": 2.0, "hard": 3.0}
-    
+
     total_attempts = len(records)
     unique_users = len(set([r.username for r in records]))
-    
+
     total_weighted_score = 0.0
     total_weight = 0.0
     total_time = 0
@@ -662,18 +750,25 @@ async def get_teacher_summary(db: Session = Depends(get_db)):
     class_weighted_accuracy = (total_weighted_score / total_weight * 100) if total_weight > 0 else 0
     class_avg_speed = (total_time / total_attempts) if total_attempts > 0 else 0
 
-    return {
+    _res = {
         "total_students": unique_users,
         "total_class_attempts": total_attempts,
         "class_weighted_accuracy": round(class_weighted_accuracy, 2),
         "class_avg_speed": round(class_avg_speed, 1)
     }
+    _cache_set(_ck, _res, ttl_seconds=15.0)
+    return _res
 
 @app.get("/analytics/teacher/users")
 async def get_teacher_per_user_analytics(db: Session = Depends(get_db)):
+    _ck = "teacher_users"
+    _cached = _cache_get(_ck)
+    if _cached is not None:
+        return _cached
+
     records = db.query(QuestionHistoryDB).all()
     weights = {"easy": 1.0, "medium": 2.0, "hard": 3.0}
-    
+
     user_map = {}
     for r in records:
         uname = r.username or "guest"
@@ -687,7 +782,7 @@ async def get_teacher_per_user_analytics(db: Session = Depends(get_db)):
                 "history": [],
                 "last_active": r.timestamp
             }
-        
+
         w = weights.get((r.difficulty or "easy").lower(), 1.0)
         user_map[uname]["attempts"] += 1
         user_map[uname]["total_weight"] += w
@@ -701,7 +796,7 @@ async def get_teacher_per_user_analytics(db: Session = Depends(get_db)):
     for uname, data in user_map.items():
         acc = (data["weighted_score"] / data["total_weight"] * 100) if data["total_weight"] > 0 else 0
         speed = (data["total_time"] / data["attempts"]) if data["attempts"] > 0 else 0
-        
+
         c_score = 0.0
         c_weight = 0.0
         trend_seq = []
@@ -721,10 +816,17 @@ async def get_teacher_per_user_analytics(db: Session = Depends(get_db)):
             "last_active": data["last_active"]
         })
 
-    return sorted(user_list, key=lambda x: x["attempts"], reverse=True)
+    _res = sorted(user_list, key=lambda x: x["attempts"], reverse=True)
+    _cache_set(_ck, _res, ttl_seconds=15.0)
+    return _res
 
 @app.get("/community-questions")
 async def get_community_questions(db: Session = Depends(get_db)):
+    _ck = "community_questions"
+    _cached = _cache_get(_ck)
+    if _cached is not None:
+        return _cached
+
     items = db.query(QuestionHistoryDB).order_by(QuestionHistoryDB.id.desc()).limit(15).all()
     result = []
     seen_stems = set()
@@ -736,11 +838,12 @@ async def get_community_questions(db: Session = Depends(get_db)):
                 "context": item.context,
                 "question_type": item.question_type or "procedural",
                 "stem": item.stem,
-                "options": json.loads(item.options_json),
+                "options": json.loads(item.options_json) if item.options_json else [],
                 "correct_choice": item.correct_choice,
                 "explanation": item.explanation,
                 "timestamp": item.timestamp
             })
+    _cache_set(_ck, result, ttl_seconds=15.0)
     return result
 
 @app.get("/chapters")
@@ -818,8 +921,25 @@ async def generate_question(chapters: str = "700", difficulty: str = "medium", u
         ]
     }
 
+    def _post_groq():
+        last_err = None
+        for attempt in range(3):
+            try:
+                resp = requests.post(url, headers=headers, json=payload, timeout=30)
+                if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                    time.sleep(1.0 * (attempt + 1))
+                    continue
+                return resp
+            except requests.RequestException as req_err:
+                last_err = req_err
+                if attempt < 2:
+                    time.sleep(1.0 * (attempt + 1))
+                    continue
+                raise
+        raise RuntimeError(f"Groq request failed: {last_err}")
+
     try:
-        response = requests.post(url, headers=headers, json=payload, timeout=30)
+        response = await asyncio.to_thread(_post_groq)
         if response.status_code != 200:
             raise Exception(f"HTTP Status {response.status_code}\n{response.text}")
             
@@ -932,8 +1052,25 @@ async def get_spiral_question(username: Optional[str] = "guest", chapters: str =
         ]
     }
 
+    def _post_groq():
+        last_err = None
+        for attempt in range(3):
+            try:
+                resp = requests.post(url, headers=headers, json=payload, timeout=30)
+                if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                    time.sleep(1.0 * (attempt + 1))
+                    continue
+                return resp
+            except requests.RequestException as req_err:
+                last_err = req_err
+                if attempt < 2:
+                    time.sleep(1.0 * (attempt + 1))
+                    continue
+                raise
+        raise RuntimeError(f"Groq request failed: {last_err}")
+
     try:
-        response = requests.post(url, headers=headers, json=payload, timeout=30)
+        response = await asyncio.to_thread(_post_groq)
         parsed_json = json.loads(response.json()["choices"][0]["message"]["content"].strip())
         
         clean_context = sanitize_mpep_context(f"Chapter {source_ch}", parsed_json.get("chapter_context") or f"Spiral Tier {current_tier}", combined_context)
@@ -1021,6 +1158,10 @@ async def save_history(item: HistoryCreate, db: Session = Depends(get_db)):
             db.add(ConceptProgressDB(username=uname, concept_tag=tag, current_tier=1, successful_encounters=1))
 
     db.commit()
+    _cache_invalidate_prefix("behavior:")
+    _cache_invalidate_prefix("trends:")
+    _cache_invalidate_prefix("teacher_")
+    _cache_invalidate_prefix("community_questions")
     return {"status": "success", "id": db_item.id}
 
 @app.get("/history")
@@ -1037,7 +1178,7 @@ async def get_history(username: Optional[str] = None, db: Session = Depends(get_
         "context": item.context,
         "question_type": item.question_type or "procedural",
         "stem": item.stem,
-        "options": json.loads(item.options_json),
+        "options": json.loads(item.options_json) if item.options_json else [],
         "userChoice": item.user_choice,
         "correctChoice": item.correct_choice,
         "explanation": item.explanation,
@@ -1055,6 +1196,10 @@ async def clear_history(username: Optional[str] = None, db: Session = Depends(ge
         query = query.filter(QuestionHistoryDB.username == username.strip().lower())
     query.delete(synchronize_session=False)
     db.commit()
+    _cache_invalidate_prefix("behavior:")
+    _cache_invalidate_prefix("trends:")
+    _cache_invalidate_prefix("teacher_")
+    _cache_invalidate_prefix("community_questions")
     return {"status": "success", "message": "History cleared for user."}
 
 if __name__ == "__main__":
