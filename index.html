@@ -658,6 +658,51 @@
         </div>
     </div>
 
+    <!-- FULL EXAM SIMULATION SUMMARY MODAL -->
+    <div id="exam-summary-modal" class="hidden fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="exam-summary-title">
+        <div class="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-xl border border-slate-200">
+            <div class="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                <div>
+                    <h3 id="exam-summary-title" class="text-lg font-bold text-indigo-900">Full Exam Simulation Results</h3>
+                    <p id="exam-summary-subtitle" class="text-xs text-slate-500">USPTO Patent Bar Simulation Summary (70% Passing Threshold)</p>
+                </div>
+                <span id="exam-verdict-badge" class="px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wide bg-slate-100 text-slate-700 border border-slate-200">
+                    Pending
+                </span>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center bg-indigo-50/60 border border-indigo-100 rounded-xl p-3.5 text-xs">
+                <div>
+                    <span class="block text-slate-500 font-medium">Score</span>
+                    <span id="exam-score-summary" class="text-base font-extrabold text-indigo-950">0 / 50</span>
+                </div>
+                <div>
+                    <span class="block text-slate-500 font-medium">Percentage</span>
+                    <span id="exam-accuracy-summary" class="text-base font-extrabold text-emerald-700">0%</span>
+                </div>
+                <div>
+                    <span class="block text-slate-500 font-medium">Answered</span>
+                    <span id="exam-answered-summary" class="text-base font-extrabold text-slate-800">0 / 50</span>
+                </div>
+                <div>
+                    <span class="block text-slate-500 font-medium">Avg. Pace</span>
+                    <span id="exam-avg-time-summary" class="text-base font-extrabold text-slate-800">0.0s</span>
+                </div>
+            </div>
+
+            <div class="space-y-2">
+                <h4 class="text-xs font-bold uppercase tracking-wider text-slate-700">Breakdown by Chapter</h4>
+                <div id="exam-chapter-breakdown" class="space-y-2 max-h-52 overflow-y-auto pr-1 text-xs"></div>
+            </div>
+
+            <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button onclick="finishExamSummaryModal()" class="min-h-[38px] bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2 rounded-xl text-xs font-semibold cursor-pointer shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    Continue
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- CLE DIPLOMA CREDENTIAL MODAL -->
     <div id="cle-diploma-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="cle-diploma-modal-title">
         <div class="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-xl border border-slate-200">
@@ -774,6 +819,8 @@
         let examTimerInterval = null;
         let examTotalQuestions = 50;   // Default: 50 questions per session block
         let examCurrentIndex = 0;
+        let examResults = [];
+        let skippingExamSummary = false;
 
         let cleCatalogCache = [];
         let activeCleVideo = null;
@@ -1515,7 +1562,7 @@
                 }
             });
             const boxChapters = document.getElementById("chapter-selection-box");
-            if (mode === 'spaced') boxChapters.classList.add("hidden");
+            if (mode === 'spaced' || mode === 'exam') boxChapters.classList.add("hidden");
             else boxChapters.classList.remove("hidden");
         }
 
@@ -1608,6 +1655,8 @@
             totalAnswered = 0;
             examCurrentIndex = 0;
             baselineResults = [];
+            examResults = [];
+            skippingExamSummary = false;
 
             if (sessionMode === 'exam') {
                 const selectVal = document.getElementById("exam-length-select") ? document.getElementById("exam-length-select").value : "50";
@@ -1635,7 +1684,7 @@
                 if (examSecondsRemaining <= 0) {
                     clearInterval(examTimerInterval);
                     alert("Time's up! Your official exam simulation block has ended.");
-                    openReactionSurveyModal();
+                    openExamSummaryModal();
                 }
             }, 1000);
         }
@@ -1697,6 +1746,12 @@
                 return;
             }
             skippingBaselineSummary = false;
+
+            if (!skippingExamSummary && sessionMode === 'exam' && examResults.length > 0) {
+                openExamSummaryModal();
+                return;
+            }
+            skippingExamSummary = false;
 
             if (totalAnswered >= 5 && shouldPromptReactionSurvey()) {
                 if (confirm("Would you like to leave quick feedback on this study session?")) {
@@ -1763,7 +1818,67 @@
             skippingBaselineSummary = true;
             returnToLanding();
         }
-        
+
+        function openExamSummaryModal() {
+            if (questionTimerInterval) clearInterval(questionTimerInterval);
+            if (examTimerInterval) clearInterval(examTimerInterval);
+
+            const answeredCount = examResults.length;
+            const correctCount = examResults.filter(r => r.isCorrect).length;
+            const denominator = answeredCount >= examTotalQuestions ? examTotalQuestions : Math.max(answeredCount, 1);
+            const pct = Math.round((correctCount / denominator) * 100);
+            const passed = pct >= 70 && answeredCount >= examTotalQuestions;
+            const avgTime = answeredCount > 0
+                ? (examResults.reduce((sum, r) => sum + r.timeSpent, 0) / answeredCount).toFixed(1)
+                : "0.0";
+
+            const verdictBadge = document.getElementById("exam-verdict-badge");
+            if (answeredCount < examTotalQuestions) {
+                verdictBadge.innerText = "Incomplete Block";
+                verdictBadge.className = "px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wide bg-amber-50 text-amber-800 border border-amber-300";
+            } else if (passed) {
+                verdictBadge.innerText = "Pass (≥70%)";
+                verdictBadge.className = "px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wide bg-emerald-50 text-emerald-700 border border-emerald-300";
+            } else {
+                verdictBadge.innerText = "Below Passing (<70%)";
+                verdictBadge.className = "px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wide bg-rose-50 text-rose-700 border border-rose-300";
+            }
+
+            document.getElementById("exam-summary-subtitle").innerText =
+                `${examTotalQuestions}-Question Simulation Block • USPTO 70% Passing Benchmark`;
+            document.getElementById("exam-score-summary").innerText = `${correctCount} / ${denominator}`;
+            document.getElementById("exam-accuracy-summary").innerText = `${pct}%`;
+            document.getElementById("exam-answered-summary").innerText = `${answeredCount} / ${examTotalQuestions}`;
+            document.getElementById("exam-avg-time-summary").innerText = `${avgTime}s`;
+
+            const byChapter = {};
+            examResults.forEach(item => {
+                const ch = item.chapter || "Chapter 700";
+                if (!byChapter[ch]) byChapter[ch] = { total: 0, correct: 0 };
+                byChapter[ch].total++;
+                if (item.isCorrect) byChapter[ch].correct++;
+            });
+
+            const breakdownEl = document.getElementById("exam-chapter-breakdown");
+            breakdownEl.innerHTML = Object.entries(byChapter).map(([ch, st]) => {
+                const chPct = Math.round((st.correct / st.total) * 100);
+                return `
+                    <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                        <span class="font-semibold text-slate-800">${escapeHtml(ch)}</span>
+                        <span class="font-bold text-indigo-900">${st.correct} / ${st.total} (${chPct}%)</span>
+                    </div>
+                `;
+            }).join("");
+
+            document.getElementById("exam-summary-modal").classList.remove("hidden");
+        }
+
+        function finishExamSummaryModal() {
+            document.getElementById("exam-summary-modal").classList.add("hidden");
+            skippingExamSummary = true;
+            returnToLanding();
+        }
+
         async function showHistoryView() {
             inspectedUser = null;
             closeClePlayer();
@@ -2026,7 +2141,7 @@
             if (sessionMode === 'exam') {
                 examCurrentIndex++;
                 if (examCurrentIndex > examTotalQuestions) {
-                    openReactionSurveyModal();
+                    openExamSummaryModal();
                     return;
                 }
             }
@@ -2063,7 +2178,10 @@
                     if (!res.ok) throw new Error("Failed to fetch spiral question.");
                     data = await res.json();
                 } else {
-                    const res = await fetch(`${API_BASE}/generate-question?chapters=${selectedChapters.join(",")}&difficulty=${currentDifficulty}`);
+                    const allChapters = Object.keys(chapterFilesMap);
+                    const examChaptersParam = (allChapters.length > 0 ? allChapters : selectedChapters).join(",");
+                    const queryChapters = sessionMode === 'exam' ? examChaptersParam : selectedChapters.join(",");
+                    const res = await fetch(`${API_BASE}/generate-question?chapters=${encodeURIComponent(queryChapters)}&difficulty=${currentDifficulty}`);
                     if (!res.ok) throw new Error("Failed to fetch generator.");
                     data = await res.json();
                 }
@@ -2209,6 +2327,15 @@
             });
             if (sessionMode === 'baseline') {
                 baselineResults.push({
+                    chapter: currentQuestion.chapter || "Chapter 700",
+                    context: currentQuestion.chapter_context || "",
+                    difficulty: currentQuestion.difficulty || currentDifficulty,
+                    isCorrect: Boolean(isCorrect),
+                    timeSpent: Number(timeSpent) || 0
+                });
+            }
+            if (sessionMode === 'exam') {
+                examResults.push({
                     chapter: currentQuestion.chapter || "Chapter 700",
                     context: currentQuestion.chapter_context || "",
                     difficulty: currentQuestion.difficulty || currentDifficulty,
